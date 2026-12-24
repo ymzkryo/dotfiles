@@ -16,6 +16,10 @@ Config.browserMonitor = "3"
 -- メインが占める横幅の比率。残りをスタックが上下に等分する
 Config.browserMainRatio = 2 / 3
 
+-- スタックに見せる段の数の上限。これを超えた分は、いちばん下の段に重ねて置く
+-- （メインは KVM の画面を開くので縮めない。3 段に割ると 1 枚が低すぎて読めない）
+Config.browserStackMaxRows = 2
+
 -- display 4 で WezTerm が占める右側の幅の比率。左の残りを Safari が使う
 Config.weztermRatio = 2 / 3
 

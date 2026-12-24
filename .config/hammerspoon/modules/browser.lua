@@ -1,6 +1,7 @@
 -- modules/browser.lua
 -- display 3 のウルトラワイドを「メイン + 右スタック」で使う。
 -- メインは Config.browserMainRatio 分の幅を占め、残りをスタックが上下に等分する。
+-- スタックの段は Config.browserStackMaxRows までで、あふれた分はいちばん下の段に重ねる。
 -- Safari は display 4 の左側（WezTerm が使わない残り）に置く。
 
 -- 現在メインにしている Config.browserStack のインデックス
@@ -78,10 +79,13 @@ local function layoutBrowserStack()
 
     placeAll(mainEntry.wins, { x = f.x, y = f.y, w = mainW, h = f.h })
 
+    -- 段の数は上限で頭打ちにし、あふれた分はいちばん下の段に重ねる
+    local rows = math.min(#stack, Config.browserStackMaxRows or 2)
     -- 端数でスタックに隙間が出ないよう、境界を比率から直接求める
     for i, e in ipairs(stack) do
-        local top    = f.y + math.floor(f.h * (i - 1) / #stack)
-        local bottom = f.y + math.floor(f.h * i / #stack)
+        local row    = math.min(i, rows)
+        local top    = f.y + math.floor(f.h * (row - 1) / rows)
+        local bottom = f.y + math.floor(f.h * row / rows)
         placeAll(e.wins, { x = f.x + mainW, y = top, w = f.w - mainW, h = bottom - top })
     end
 
@@ -112,8 +116,50 @@ local function layoutSafari()
     return true
 end
 
--- 指定した会社をメインに切り替える
+-- いまの操作スペースにその会社のウィンドウが無いとき、別の操作スペースにあるウィンドウへ移る。
+-- allWindows() は別の操作スペースのウィンドウを返さないので、Chrome の「プロファイル」メニューから
+-- その会社のプロファイル（項目名に "(<domain>" を含むもの）を押す。開いているウィンドウがあれば
+-- Chrome がそこへフォーカスを移し、macOS が操作スペースごと切り替える。
+-- メニュー名は言語で変わるので決め打ちにせず、各メニューの 1 階層目だけを探す
+-- （selectMenuItem の正規表現検索ではこの項目が見つからなかった）
+local function jumpToProfile(domain)
+    local chrome = hs.application.find("Google Chrome")
+    if not chrome then return false end
+
+    -- プロファイル名は domain と完全には一致しないことがある（末尾に 1 文字多いなど）ので前方一致で見る
+    local needle = "(" .. domain
+    local app = hs.axuielement.applicationElement(chrome)
+    for _, top in ipairs(app.AXMenuBar or {}) do
+        for _, item in ipairs(top[1] or {}) do
+            local title = item.AXTitle
+            -- 第 3 引数 true は Lua パターンではなく素の文字列として扱うため
+            if title and title:find(needle, 1, true) then
+                item:performAction("AXPress")
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- 指定した会社をメインに切り替える。いまの操作スペースに無ければ、ある操作スペースへ移る
 local function setMain(stackIndex)
+    local entry = Config.browserStack[stackIndex]
+    if entry and #chromeWindowsFor(entry.domain) == 0 then
+        if not jumpToProfile(entry.domain) then
+            hs.alert.show(entry.label .. " の Chrome ウィンドウが見つかりません")
+            return
+        end
+        -- 操作スペースの切り替えが終わってから、移った先でその会社をメインにして敷き直す
+        hs.timer.doAfter(0.7, function()
+            if #chromeWindowsFor(entry.domain) > 0 then
+                mainIndex = stackIndex
+                layoutBrowserStack()
+            end
+        end)
+        return
+    end
+
     mainIndex = stackIndex
     if layoutBrowserStack() == 0 then
         hs.alert.show("対象の Chrome ウィンドウが見つかりません")
@@ -163,8 +209,13 @@ end
 _G.arrangeAllWindows = arrangeAll
 
 -- ショートカット登録
+-- 会社ごとのキーは Ctrl+Alt+Shift+<key>。Ctrl+Alt だけだと window.lua の 3 分割（D/F/G）などと
+-- 頭文字がぶつかるため、修飾キーを 1 つ足して分けている。
+-- key を持たないエントリは並べるだけで、メインへの切り替えは巡回（Ctrl+Alt+;）に任せる
 for i, entry in ipairs(Config.browserStack) do
-    hs.hotkey.bind({"ctrl", "alt"}, entry.key, function() setMain(i) end)
+    if entry.key then
+        hs.hotkey.bind({"ctrl", "alt", "shift"}, entry.key, function() setMain(i) end)
+    end
 end
 hs.hotkey.bind({"ctrl", "alt"}, ";", rotateMain)
 hs.hotkey.bind({"ctrl", "alt"}, "l", arrangeAll)
